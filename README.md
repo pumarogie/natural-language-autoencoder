@@ -23,33 +23,54 @@ VAE for text built on a frozen T5-small backbone. Text goes in, gets compressed 
 
 ## Architecture
 
+```mermaid
+flowchart TB
+    X(["Input text"]) --> E1
+
+    subgraph ENC ["🔒 Encoder — frozen"]
+        direction TB
+        E1["T5-small Encoder<br/><code>60M params</code>"]
+        E2["hidden states<br/><code>[B, L, 512]</code>"]
+        E3["Masked Mean Pool<br/><code>← attention_mask</code>"]
+        E4["pooled<br/><code>[B, 512]</code>"]
+        E1 --> E2 --> E3 --> E4
+    end
+
+    E4 --> MU["fc_mu<br/><code>Linear(512→128)</code>"]
+    E4 --> LV["fc_logvar<br/><code>Linear(512→128)</code>"]
+    MU --> RP
+    LV --> RP
+
+    RP{{"Reparameterize<br/><code>z = μ + ε·σ</code> (train)<br/><code>z = μ</code> (eval)"}}
+    RP --> Z(["z &nbsp;<code>[B, 128]</code>"])
+
+    Z --> PROJ["latent_proj<br/><code>Linear(128→512)</code>"]
+    PROJ --> MEM["Broadcast<br/><code>[B, L, 512]</code><br/><i>constant cross-attn memory</i>"]
+
+    subgraph DEC ["🔥 Decoder — fine-tuned · lr 5e-5"]
+        direction TB
+        D1["T5-small Decoder"]
+        D2["Shared LM Head<br/><i>weight-tied</i>"]
+        D1 --> D2
+    end
+
+    MEM -. cross-attention .-> D1
+    D2 --> OUT(["logits<br/><code>[B, L, vocab]</code>"])
+
+    classDef frozen   fill:#e0e7ff,stroke:#6366f1,stroke-width:1px,color:#1e293b;
+    classDef newp     fill:#d1fae5,stroke:#10b981,stroke-width:1px,color:#064e3b;
+    classDef tuned    fill:#fef3c7,stroke:#f59e0b,stroke-width:1px,color:#78350f;
+    classDef op       fill:#fae8ff,stroke:#a855f7,stroke-width:1px,color:#581c87;
+    classDef io       fill:#f1f5f9,stroke:#64748b,stroke-width:1px,color:#0f172a;
+
+    class E1,E2,E3,E4 frozen;
+    class MU,LV,PROJ newp;
+    class D1,D2 tuned;
+    class RP,MEM op;
+    class X,Z,OUT io;
 ```
-Input text
-    │
-    ▼
-T5-small Encoder (frozen, 60M params)
-    │  hidden states: [B, L, 512]
-    ▼
-Masked Mean Pool  ←  attention_mask
-    │  pooled: [B, 512]
-    ├──── fc_mu     Linear(512 → 128)  ──────────► μ         [B, 128]
-    └──── fc_logvar Linear(512 → 128)  ──────────► log σ²    [B, 128]
-                                                       │
-                                          Reparameterization
-                                          z = μ + ε·σ  (train)
-                                          z = μ        (eval)
-                                                       │
-                                          Linear(128 → 512)
-                                                       │
-                                          Broadcast to [B, L, 512]
-                                          (constant cross-attention memory)
-                                                       │
-                                    T5-small Decoder (fine-tuned slowly)
-                                                       │
-                                          Shared LM Head
-                                                       │
-                                                    logits
-```
+
+> 🔒 **frozen** (≈60M, no grad) &nbsp;·&nbsp; 🟢 **new params** (fc_mu, fc_logvar, latent_proj — ~2.5M trained) &nbsp;·&nbsp; 🔥 **fine-tuned** T5 decoder + LM head (lr 5e-5)
 
 Only ~2.5M new params are trained (the two FC heads and projection layer). The encoder is fully frozen; the decoder fine-tunes at a low learning rate to preserve what T5 already knows.
 
