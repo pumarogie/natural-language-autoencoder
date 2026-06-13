@@ -9,7 +9,7 @@ from training.trainer import Trainer
 
 def parse_args():
     p = argparse.ArgumentParser(description="Train NL-VAE on WikiText-2")
-    p.add_argument("--model_name", default="google/t5-small")
+    p.add_argument("--model_name", default="google-t5/t5-small")
     p.add_argument("--latent_dim", type=int, default=128)
     p.add_argument("--max_length", type=int, default=64)
     p.add_argument("--batch_size", type=int, default=32)

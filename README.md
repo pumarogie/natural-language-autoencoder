@@ -112,7 +112,7 @@ Full config in `config.py`:
 
 | Parameter | Value | Description |
 |---|---|---|
-| `model_name` | `google/t5-small` | HuggingFace backbone |
+| `model_name` | `google-t5/t5-small` | HuggingFace backbone |
 | `latent_dim` | 128 | Dimensionality of z |
 | `max_length` | 64 | Max token sequence length |
 | `batch_size` | 32 | Training batch size |
@@ -189,11 +189,13 @@ Key dependencies: `torch==2.3.1`, `transformers==4.44.2`, `datasets==2.21.0`, `u
 
 Device auto-detected in order: CUDA → MPS → CPU.
 
+> **Apple Silicon note:** some PyTorch versions crash on the MPS backend with a Metal assertion (`MPSNDArray ... buffer is not large enough`) when running T5. If this happens, force CPU with `--device cpu`.
+
 ### Train
 
 ```bash
 python train.py \
-  --model_name google/t5-small \
+  --model_name google-t5/t5-small \
   --latent_dim 128 \
   --batch_size 32 \
   --num_epochs 20 \
