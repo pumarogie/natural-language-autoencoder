@@ -1,8 +1,8 @@
 # Natural Language Autoencoder
 
-**Backbone:** T5-small &nbsp;|&nbsp; **Latent dim:** 128 &nbsp;|&nbsp; **Dataset:** WikiText-2 &nbsp;|&nbsp; **New params:** ~2.5M
+**Backbone:** T5-small &nbsp;|&nbsp; **Latent dim:** 128 &nbsp;|&nbsp; **Dataset:** WikiText-2 &nbsp;|&nbsp; **New params:** ~197K
 
-VAE for text built on a frozen T5-small backbone. Text goes in, gets compressed to a 128-d vector, then reconstructed. The continuous latent space means you can measure semantic similarity, round-trip reconstruct sentences, smoothly blend two pieces of text, or generate new text by sampling.
+VAE for text built on a fine-tuned T5-small backbone. Text goes in, gets compressed to a 128-d vector, then reconstructed. The continuous latent space means you can measure semantic similarity, round-trip reconstruct sentences, smoothly blend two pieces of text, or generate new text by sampling.
 
 ---
 
@@ -27,9 +27,9 @@ VAE for text built on a frozen T5-small backbone. Text goes in, gets compressed 
 flowchart TB
     X(["Input text"]) --> E1
 
-    subgraph ENC ["🔒 Encoder — frozen"]
+    subgraph ENC ["Encoder — fine-tuned"]
         direction TB
-        E1["T5-small Encoder<br/><code>60M params</code>"]
+        E1["T5-small Encoder"]
         E2["hidden states<br/><code>[B, L, 512]</code>"]
         E3["Masked Mean Pool<br/><code>← attention_mask</code>"]
         E4["pooled<br/><code>[B, 512]</code>"]
@@ -57,31 +57,20 @@ flowchart TB
     MEM -. cross-attention .-> D1
     D2 --> OUT(["logits<br/><code>[B, L, vocab]</code>"])
 
-    classDef frozen   fill:#e0e7ff,stroke:#6366f1,stroke-width:1px,color:#1e293b;
+    classDef pretrained   fill:#e0e7ff,stroke:#6366f1,stroke-width:1px,color:#1e293b;
     classDef newp     fill:#d1fae5,stroke:#10b981,stroke-width:1px,color:#064e3b;
     classDef tuned    fill:#fef3c7,stroke:#f59e0b,stroke-width:1px,color:#78350f;
     classDef op       fill:#fae8ff,stroke:#a855f7,stroke-width:1px,color:#581c87;
     classDef io       fill:#f1f5f9,stroke:#64748b,stroke-width:1px,color:#0f172a;
 
-    class E1,E2,E3,E4 frozen;
+    class E1,E2,E3,E4 pretrained;
     class MU,LV,PROJ newp;
     class D1,D2 tuned;
     class RP,MEM op;
     class X,Z,OUT io;
 ```
 
-> 🔒 **frozen** (≈60M, no grad) &nbsp;·&nbsp; 🟢 **new params** (fc_mu, fc_logvar, latent_proj — ~2.5M trained) &nbsp;·&nbsp; 🔥 **fine-tuned** T5 decoder + LM head (lr 5e-5)
-
-Only ~2.5M new params are trained (the two FC heads and projection layer). The encoder is fully frozen; the decoder fine-tunes at a low learning rate to preserve what T5 already knows.
-
-| Component | Parameters | Trainable |
-|---|---|---|
-| T5-small encoder | ~60M | No (frozen) |
-| T5-small decoder | ~60M | Yes (lr=5e-5) |
-| Shared LM head (weight-tied) | ~65M | Yes (lr=5e-5) |
-| FC heads (μ, log σ²) | ~131K | Yes (lr=3e-4) |
-| Projection Linear(128→512) | ~66K | Yes (lr=3e-4) |
-| **Total** | **~252M** | **~2.5M new** |
+The optimizer fine-tunes the T5 encoder and decoder at 5e-5. The decoder shares its embedding weights with the language model head. At the default dimensions, the two latent heads and the projection add 197,376 parameters trained at the configured learning rate.
 
 ---
 
@@ -138,7 +127,7 @@ Full config in `config.py`:
 | `max_length` | 64 | Max token sequence length |
 | `batch_size` | 32 | Training batch size |
 | `learning_rate` | 3e-4 | LR for new layers |
-| `t5_learning_rate` | 5e-5 | LR for pretrained T5 |
+| Pretrained learning rate (fixed) | 5e-5 | LR for pretrained T5 |
 | `weight_decay` | 0.01 | AdamW weight decay |
 | `num_epochs` | 20 | Maximum training epochs |
 | `max_steps` | 50,000 | Hard step cap |
@@ -292,9 +281,9 @@ outputs/                    Training logs and plots (created at runtime)
 
 ## Why it's built this way
 
-### Frozen encoder
+### Fine-tuning the encoder
 
-T5's encoder already produces rich 512-d contextual representations. Freezing it means the bottleneck learns to compress those representations, not learn to read text from scratch — cutting trainable params from ~252M to ~2.5M and training time substantially.
+The encoder and decoder adapt to reconstruction while the new projection layers learn the bottleneck. Both pretrained components receive gradients.
 
 ### Constant cross-attention memory
 

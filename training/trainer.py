@@ -10,7 +10,7 @@ from tqdm import tqdm
 
 from config import VAEConfig
 from model.vae import NLVAE
-from .loss import elbo_loss, get_kl_weight
+from .loss import elbo_loss, get_kl_weight, kl_divergence
 
 
 def _token_accuracy(logits: torch.Tensor, labels: torch.Tensor) -> float:
@@ -91,9 +91,9 @@ class Trainer:
         if ckpt["scheduler_state"] and self.scheduler:
             self.scheduler.load_state_dict(ckpt["scheduler_state"])
         if "rng_state" in ckpt:
-            torch.set_rng_state(ckpt["rng_state"]["cpu"])
+            torch.set_rng_state(ckpt["rng_state"]["cpu"].cpu())
             if ckpt["rng_state"]["cuda"] and torch.cuda.is_available():
-                torch.cuda.set_rng_state_all(ckpt["rng_state"]["cuda"])
+                torch.cuda.set_rng_state_all([s.cpu() for s in ckpt["rng_state"]["cuda"]])
 
     @torch.no_grad()
     def validate(self, val_loader) -> dict:
@@ -114,6 +114,8 @@ class Trainer:
             total_acc += _token_accuracy(logits, batch["labels"])
             n_batches += 1
         self.model.train()
+        if not n_batches:
+            raise ValueError("validation loader is empty")
         return {
             "val_loss": total_loss / n_batches,
             "val_recon": total_recon / n_batches,
@@ -129,6 +131,8 @@ class Trainer:
         """
         steps_per_epoch = len(train_loader)
         total_steps = min(steps_per_epoch * self.config.num_epochs, self.config.max_steps)
+        if total_steps <= 0:
+            raise ValueError("training requires at least one step")
         self._build_scheduler(total_steps)
 
         self.model.train()
@@ -139,6 +143,8 @@ class Trainer:
         best_ckpt_path = None
 
         for epoch in range(self.config.num_epochs):
+            if self.global_step >= self.config.max_steps:
+                break
             epoch_bar = tqdm(train_loader, desc=f"Epoch {epoch+1}", leave=False)
             for batch in epoch_bar:
                 if self.global_step >= self.config.max_steps:
@@ -160,7 +166,6 @@ class Trainer:
                 self.scheduler.step()
                 self.global_step += 1
 
-                kl_per_dim = kl / self.config.latent_dim
                 epoch_bar.set_postfix(
                     loss=f"{loss.item():.3f}",
                     recon=f"{recon:.3f}",
@@ -169,6 +174,9 @@ class Trainer:
                 )
 
                 if self.global_step % self.config.log_every_n_steps == 0:
+                    # Measure raw KL before the free-bits floor, already averaged over dimensions.
+                    with torch.no_grad():
+                        kl_per_dim = kl_divergence(mu, logvar, free_bits=0.0).item()
                     entry = {
                         "step": self.global_step,
                         "loss": loss.item(),
